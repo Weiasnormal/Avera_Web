@@ -4,7 +4,8 @@ Responsive web client for Avera, the forensic signature-verification platform. I
 Android app ([Forensic_MobileApp](https://github.com/Weiasnormal/Forensic_MobileApp)) and talks to the same
 .NET Minimal API and ML service — no backend changes are required for the core flows.
 
-Next.js 16 (App Router, Cache Components) · React 19 · TypeScript · Tailwind CSS 4 · Zustand.
+Next.js 16 (App Router, Cache Components) · React 19 · TypeScript · Tailwind CSS 4 · Zustand · Zod ·
+SignalR · Vercel Speed Insights.
 
 ## Setup
 
@@ -24,6 +25,15 @@ None of these are exposed to the browser. If either required value is missing, A
 `503 Server not configured` and the server log names the missing variable.
 
 Scripts: `npm run dev`, `npm run build`, `npm start`, `npm run lint`.
+
+The web app reads `AVERA_*` names, not the mobile app's `EXPO_PUBLIC_*` names: copying the mobile `.env`
+as-is leaves the API unconfigured.
+
+`package.json` sets `allowScripts` so `npm install` does not run the install script of `unrs-resolver`
+(a lint dependency); nothing in the app needs it.
+
+When deployed on Vercel, `<SpeedInsights />` in `app/layout.tsx` reports Core Web Vitals to the project's
+Speed Insights dashboard. Elsewhere it does nothing.
 
 ## How it talks to the API
 
@@ -73,6 +83,11 @@ to PNG. On the web the user picks or drops a PNG, JPEG or WebP file (up to 15 MB
 around the signature, and the browser re-encodes it to PNG (`lib/image.ts`) before the same multipart upload
 (`file` field, `reference-N.png` / `suspect.png`, `?index=`). Preprocessing and inference stay on the backend.
 
+**Several signatures from one image.** "Crop from one image" (`features/analysis/multi-crop-dialog.tsx`)
+takes a single sheet, such as a specimen page, and lets the user draw a frame around each signature. Frames
+fill the slots in drawing order (SIG 01–04, then optionally the questioned signature); each can be moved,
+resized or deleted, and every crop is re-encoded to PNG like a single crop.
+
 ## Backend items to check
 
 - **Verification email links.** The mobile app handles `avera://verify-email?userId&token…`. For the web,
@@ -81,11 +96,18 @@ around the signature, and the browser re-encodes it to PNG (`lib/image.ts`) befo
 - **SignalR long polling** must be enabled on `/hubs/notification` (it is by default in ASP.NET Core).
 - No CORS configuration is needed: the browser only calls the web app's own origin.
 
+## Processing screen
+
+Like the mobile app, processing shows a progress ring over the five ML pipeline stages (preprocessing,
+feature extraction, similarity scoring, Grad-CAM, report). The first 10% reflects real upload progress. The ML
+service answers in a single request, so the stages then advance on a timeline that eases toward 95% and only
+complete when the verdict arrives; on failure the ring stops at the failed stage and the case can be retried
+without uploading again.
+
 ## Intentional differences from the mobile app
 
 - Drafts and their images are kept in memory only (closing or reloading the tab discards them; the page warns
   before that happens). Nothing about a case is written to browser storage.
-- Processing shows the real request stages (upload n of 4, analysis) instead of a simulated ML progress ring.
 - The mobile "Key Findings" panel was disabled (`{false && …}`) and used placeholder metrics; it is not ported.
   Results show only values returned by the API: confidences, distance, threshold, verdicts and Grad-CAM images.
 - After an admin overrides a verdict, lists no longer show the model confidence next to the overridden verdict.
@@ -99,9 +121,17 @@ around the signature, and the browser re-encodes it to PNG (`lib/image.ts`) befo
 
 ```
 app/            routes: (auth), (examiner), admin, api/backend proxy, api/session
-components/     ui primitives, dialogs/modals, feedback, navigation, providers
-features/       auth, analysis, results, cases, examiner, admin, profile, stats
+components/     ui primitives, dialogs/modals, forms, feedback, navigation, providers
+features/       auth, analysis (upload, crop, multi-crop, processing), results, cases, examiner,
+                admin, profile, stats
+hooks/          case lists and detail, cooldown timers, presence
 services/       API client, endpoint map, auth / cases / admin / notifications / realtime
 stores/         zustand: session, cases, analysis (drafts + jobs), admin, toast
-lib/            formatting, validation (zod), image processing, JWT claims, server config
+lib/            formatting, validation (zod), image processing, JWT claims, preferences,
+                browser notifications, server config and session
+types/          shared case types
+proxy.ts        page gating by session, organization and role
 ```
+
+UI preferences (such as browser notifications) are the only thing kept in `localStorage`, under
+`avera:pref:`.
